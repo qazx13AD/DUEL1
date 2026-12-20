@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Дуэль</title>
+<style>
+html,body{margin:0;height:100%;background:#111;color:#eee;font-family:sans-serif;overflow:hidden;touch-action:none}
+#c{position:absolute;inset:0;width:100%;height:100%}
+#m{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:#111}
+#m input{font-size:22px;text-align:center;width:160px;padding:8px;text-transform:uppercase}
+#m button{font-size:18px;padding:12px 22px;border:0;border-radius:8px;background:#378ADD;color:#fff}
+#e{color:#F09595;min-height:20px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="m">
+  <h2>Дуэль</h2>
+  <input id="code" maxlength="12" placeholder="Код комнаты">
+  <div><button onclick="join('1v1')">1 на 1</button> <button onclick="join('2v2')">2 на 2</button></div>
+  <div id="e"></div>
+</div>
+<script>
+const W=800,H=480,cv=document.getElementById('c'),g=cv.getContext('2d');
+const code=document.getElementById('code');
+code.value=Math.random().toString(36).slice(2,6).toUpperCase();
+let ws,me=null,walls=[],S=null,sc=1,ox=0,oy=0;
+const inp={dx:0,dy:0,a:0,f:0},keys={};
+let mouse={x:W/2,y:H/2,down:0},Lt=null,Rt=null;
+
+function fit(){
+  cv.width=innerWidth;cv.height=innerHeight;
+  sc=Math.min(cv.width/W,cv.height/H);
+  ox=(cv.width-W*sc)/2;oy=(cv.height-H*sc)/2;
+}
+addEventListener('resize',fit);fit();
+
+function join(mode){
+  const c=code.value.trim();if(!c)return;
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>ws.send(JSON.stringify({t:'join',code:c,mode}));
+  ws.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.t==='you'){me=m;walls=m.w;document.getElementById('m').style.display='none';}
+    else if(m.t==='s')S=m;
+    else if(m.t==='full')document.getElementById('e').textContent='Комната занята или матч уже идёт';
+    else if(m.t==='end'){alert('Соперник вышел');location.reload();}
+  };
+  ws.onerror=()=>document.getElementById('e').textContent='Нет связи с сервером';
+}
+
+addEventListener('keydown',e=>keys[e.code]=1);
+addEventListener('keyup',e=>keys[e.code]=0);
+cv.addEventListener('mousemove',e=>{mouse.x=(e.clientX-ox)/sc;mouse.y=(e.clientY-oy)/sc});
+cv.addEventListener('mousedown',()=>mouse.down=1);
+addEventListener('mouseup',()=>mouse.down=0);
+
+function tp(t){return{id:t.identifier,x:t.clientX,y:t.clientY,ox:t.clientX,oy:t.clientY}}
+cv.addEventListener('touchstart',e=>{e.preventDefault();
+  for(const t of e.changedTouches){
+    if(t.clientX<innerWidth/2){if(!Lt)Lt=tp(t)}else{if(!Rt)Rt=tp(t)}
+  }},{passive:false});
+cv.addEventListener('touchmove',e=>{e.preventDefault();
+  for(const t of e.changedTouches){
+    if(Lt&&t.identifier===Lt.id){Lt.x=t.clientX;Lt.y=t.clientY}
+    if(Rt&&t.identifier===Rt.id){Rt.x=t.clientX;Rt.y=t.clientY}
+  }},{passive:false});
+function tend(e){for(const t of e.changedTouches){
+  if(Lt&&t.identifier===Lt.id)Lt=null;
+  if(Rt&&t.identifier===Rt.id)Rt=null;}}
+cv.addEventListener('touchend',tend);cv.addEventListener('touchcancel',tend);
+
+function readInput(){
+  let dx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
+  let dy=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0);
+  let f=mouse.down;
+  const p=S&&me?S.p[me.i]:null;
+  if(p)inp.a=Math.atan2(mouse.y-p[1],mouse.x-p[0]);
+  if(Lt){dx=Math.max(-1,Math.min(1,(Lt.x-Lt.ox)/50));dy=Math.max(-1,Math.min(1,(Lt.y-Lt.oy)/50))}
+  if(Rt){
+    const ax=Rt.x-Rt.ox,ay=Rt.y-Rt.oy;
+    if(Math.hypot(ax,ay)>12){inp.a=Math.atan2(ay,ax);f=1}
+  }
+  inp.dx=dx;inp.dy=dy;inp.f=f?1:0;
+}
+setInterval(()=>{
+  if(!ws||ws.readyState!==1||!me)return;
+  readInput();
+  ws.send(JSON.stringify({t:'in',dx:inp.dx,dy:inp.dy,a:inp.a,f:inp.f}));
+},50);
+
+const COL=['#378ADD','#D85A30'];
+function stick(t){
+  if(!t)return;
+  g.strokeStyle='rgba(255,255,255,.4)';g.lineWidth=2;
+  g.beginPath();g.arc(t.ox,t.oy,50,0,7);g.stroke();
+  g.fillStyle='rgba(255,255,255,.4)';
+  g.beginPath();g.arc(t.x,t.y,20,0,7);g.fill();
+}
+function draw(){
+  g.fillStyle='#111';g.fillRect(0,0,cv.width,cv.height);
+  if(S&&me){
+    g.save();g.translate(ox,oy);g.scale(sc,sc);
+    g.fillStyle='#262626';g.fillRect(0,0,W,H);
+    g.fillStyle='#6b6b6b';
+    walls.forEach(w=>g.fillRect(w[0],w[1],w[2],w[3]));
+    S.c.forEach(c=>{if(c[4]>0){g.fillStyle='rgba(239,159,39,'+(0.4+c[4]*0.2)+')';g.fillRect(c[0],c[1],c[2],c[3])}});
+    S.b.forEach(b=>{g.fillStyle='#fff';g.beginPath();g.arc(b[0],b[1],3,0,7);g.fill()});
+    S.p.forEach((p,i)=>{
+      if(p[2]<=0)return;
+      g.fillStyle=COL[p[3]];g.beginPath();g.arc(p[0],p[1],14,0,7);g.fill();
+      if(i===me.i){g.strokeStyle='#fff';g.lineWidth=2;g.stroke()}
+      g.strokeStyle='#fff';g.lineWidth=3;g.beginPath();
+      g.moveTo(p[0],p[1]);g.lineTo(p[0]+Math.cos(p[4])*22,p[1]+Math.sin(p[4])*22);g.stroke();
+      g.fillStyle='#000';g.fillRect(p[0]-16,p[1]-26,32,5);
+      g.fillStyle='#97C459';g.fillRect(p[0]-16,p[1]-26,32*p[2]/100,5);
+    });
+    g.fillStyle='#fff';g.font='20px sans-serif';g.textAlign='center';
+    g.fillText(S.sc[0]+' : '+S.sc[1],W/2,28);
+    g.font='28px sans-serif';
+    if(S.ph==='wait')g.fillText('Ждём игроков: '+S.k+'/'+S.n,W/2,H/2);
+    if(S.msg)g.fillText(S.msg,W/2,H/2);
+    g.restore();
+  }
+  stick(Lt);stick(Rt);
+  requestAnimationFrame(draw);
+}
+draw();
+</script></body></html>
